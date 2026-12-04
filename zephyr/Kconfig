@@ -4,3 +4,24 @@ config TINYPROTO
     select EVENTS
 	help
 	  tinyproto 的 Zephyr 移植，提供 C 版全双工（fd）协议实现。
+
+if TINYPROTO
+
+config TINYPROTO_ENABLE_FD_LOGS
+    bool "Enable Tiny FD LOGS"
+    help
+      打开 tiny_fd 协议层的逐帧调试输出（SNRM/UA/RR/I 帧等）。
+      实现方式见 zephyr/CMakeLists.txt：为本模块库定义 TINY_DEBUG 与
+      TINY_FD_DEBUG，只影响 tinyproto 自身，不污染其他模块。
+      注意日志量很大且走 printk，仅在排查链路问题时临时打开。
+
+config TINYPROTO_LOG_LEVEL
+    int "Tinyproto LOG level"
+    default 0
+    range 0 4
+    help
+      tinyproto 日志级别，仅在上面的 TINYPROTO_ENABLE_FD_LOGS 打开时生效。
+      数值与 tiny_debug.h 的 TINY_LOG_* 对应：0=CRIT 1=ERR 2=WRN 3=INFO
+      4=DEB，取值越大输出越详细。
+
+endif # TINYPROTO

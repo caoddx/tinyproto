@@ -16,4 +16,15 @@ if(CONFIG_TINYPROTO)
     ${CMAKE_CURRENT_LIST_DIR}/../src/proto/hdlc/low_level/hdlc.c
   )
   zephyr_include_directories(${CMAKE_CURRENT_LIST_DIR}/../src)
+
+  if (CONFIG_TINYPROTO_ENABLE_FD_LOGS)
+    # 只给本模块库加编译宏，不能用 add_definitions()——那是目录级全局生效，
+    # 会把 TINY_DEBUG 等宏带给同一目录下的所有目标，污染无关模块。
+    # tiny_fd_defines_int.h 里的 LOG() 由 TINY_FD_DEBUG 控制，
+    # tiny_debug.h 里的日志级别由 TINY_LOG_LEVEL_DEFAULT 决定。
+    zephyr_library_compile_definitions("-DTINY_DEBUG=1")
+    zephyr_library_compile_definitions("-DTINY_FD_DEBUG=1")
+    zephyr_library_compile_definitions("-DTINY_LOG_LEVEL_DEFAULT=${CONFIG_TINYPROTO_LOG_LEVEL}")
+  endif()
+
 endif()

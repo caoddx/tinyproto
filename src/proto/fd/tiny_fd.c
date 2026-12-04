@@ -534,6 +534,13 @@ static uint8_t *tiny_fd_get_next_frame_to_send(tiny_fd_handle_t handle, int *len
                 .address = address | HDLC_CR_BIT,
                 .control = HDLC_U_FRAME_TYPE_SNRM | HDLC_U_FRAME_BITS,
             };
+            // 这里虽然只是拿 SNRM 充当 marker 载体，但 SNRM 在 HDLC 里就是建链请求，
+            // 对端收到后会回 UA 并自行进入 CONNECTED。本机必须同步进入 CONNECTING，
+            // 否则状态机两边不对称：随后到达的 UA 会被 __on_u_frame_read() 中
+            // "DISCONNECTED 下丢弃应答类 U 帧"的分支吞掉，链路永远建不起来
+            // （表现为本机反复发 SNRM、对端反复建链又断连）。
+            // 与 tiny_fd_disconnected_check_idle_timeout() 的超时建链路径保持一致。
+            handle->peers[peer].state = TINY_FD_STATE_CONNECTING;
             __put_u_s_frame_to_tx_queue(handle, TINY_FD_QUEUE_S_FRAME, &frame, 2);
         }
         else
@@ -554,16 +561,30 @@ static uint8_t *tiny_fd_get_next_frame_to_send(tiny_fd_handle_t handle, int *len
         {
             // NRM: P/F on last frame only. S/U frames always get P/F (marker passing).
             // I-frames get P/F only when no more I-frames remain for this peer.
+            //
+            // P 位即"请求对端回应"，因此置 P 位的同时必须把 ka_confirmed 清零，
+            // 由对端发回的任意帧在 on_frame_read() 里重新置 1。这样"请求-应答"
+            // 才真正配对，keep-alive 判活才能反映对端是否还活着。
+            //
+            // 若不在这里清零：NRM 下 marker 交给对端后，tiny_fd_get_tx_data() 会
+            // 等 marker 超时（retry_timeout）再抢回来并走本函数生成轮询帧。当
+            // retry_timeout 小于 ka_timeout 时，每轮都会刷新 last_sent_frame_ts，
+            // 使 tiny_fd_connected_check_idle_timeout() 的第三个分支（按 ka_timeout
+            // 发保活）永不执行，ka_confirmed 便一直停在 1；第二个分支（2 倍
+            // ka_timeout 且 !ka_confirmed 才断链）也永远进不去 —— 对端掉线后
+            // 状态将永远停在 CONNECTED，掉线永远检测不到。
             if ( (header->control & HDLC_I_FRAME_MASK) == HDLC_I_FRAME_BITS )
             {
                 if ( __all_frames_are_sent(&handle->peers[peer].i_queue_control) )
                 {
                     header->control |= HDLC_P_BIT;
+                    handle->peers[peer].ka_confirmed = 0;
                 }
             }
             else
             {
                 header->control |= HDLC_P_BIT;
+                handle->peers[peer].ka_confirmed = 0;
             }
         }
         else
