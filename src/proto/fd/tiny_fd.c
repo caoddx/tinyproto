@@ -494,6 +494,14 @@ static uint8_t *tiny_fd_get_next_i_frame(tiny_fd_handle_t handle, int *len, uint
         return data;
     }
     ptr = tiny_fd_queue_get_next( &handle->frames.i_queue, TINY_FD_QUEUE_I_FRAME, address, __i_queue_control_get_next_frame_to_send(&handle->peers[peer].i_queue_control) );
+    if ( ptr == NULL )
+    {
+        // 兜底自愈：next_ns 若已越界（其槽被释放），拉回 confirm_ns 再查一次。
+        // 宁可重发一个已确认的帧（对端按 N(S) 丢弃），也不要让整条上行
+        // 因一次序号越界永久停摆。
+        __i_queue_control_clamp_next_ns( &handle->peers[peer].i_queue_control );
+        ptr = tiny_fd_queue_get_next( &handle->frames.i_queue, TINY_FD_QUEUE_I_FRAME, address, __i_queue_control_get_next_frame_to_send(&handle->peers[peer].i_queue_control) );
+    }
     if ( ptr != NULL )
     {
         data = (uint8_t *)&ptr->header;

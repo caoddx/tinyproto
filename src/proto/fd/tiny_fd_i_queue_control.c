@@ -57,6 +57,11 @@ bool __i_queue_control_confirm_sent_frames(i_queue_control_t *control, uint8_t n
         }
         control->tx_state.confirm_ns = (control->tx_state.confirm_ns + 1) & seq_bits_mask;
     }
+
+    // 确认推进后修正 next_ns：见 __i_queue_control_clamp_next_ns() 的说明。
+    // 少了这一步，"重传回退"与"迟到确认"交错一次就会让链路永久停摆。
+    __i_queue_control_clamp_next_ns( control );
+
     LOG(TINY_LOG_DEB, "[%p] Last confirmed frame: %02X\n", control, control->tx_state.confirm_ns);
     // Check if we can accept new frames from the application.
     return !__i_queue_control_tx_full( control );
@@ -111,6 +116,30 @@ void __i_queue_control_move_to_next_ns(i_queue_control_t *control)
 void __i_queue_control_move_to_previous_ns(i_queue_control_t *control)
 {
     control->tx_state.next_ns = (control->tx_state.next_ns - 1) & seq_bits_mask;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+// V(S) 不变量：next_ns 必须落在 [confirm_ns, last_ns] 区间内（环形）。
+//
+// 重传路径 __resend_all_unconfirmed_frames() 会把 next_ns 回退到当时的
+// confirm_ns 以便整段重发；若紧接着收到的是一个**迟到的** RR/REJ，它把
+// confirm_ns 推进过了那个回退点，next_ns 就落到已被确认并释放的序号上。
+// 此后 tiny_fd_get_next_i_frame() 按 N(S) == next_ns 精确查槽恒返回 NULL，
+// 发送侧退化为只回 RR（日志 NOTHING TO SEND TO primary），直到队列槽耗尽
+// 报 PUT frame timeout —— 链路静默卡死，且不会自愈。
+//
+// 越界时把 next_ns 提回 confirm_ns：已确认的帧无需重发，未确认的从
+// confirm_ns 起重发正是正确起点。
+void __i_queue_control_clamp_next_ns(i_queue_control_t *control)
+{
+    uint8_t span = (control->tx_state.last_ns - control->tx_state.confirm_ns) & seq_bits_mask;
+    uint8_t pos  = (control->tx_state.next_ns - control->tx_state.confirm_ns) & seq_bits_mask;
+
+    if ( pos > span )
+    {
+        control->tx_state.next_ns = control->tx_state.confirm_ns;
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
